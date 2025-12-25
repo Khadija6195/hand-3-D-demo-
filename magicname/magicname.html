@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KHADIJA - Interactive 3D Experience</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background-color: #050505;
+        font-family: sans-serif;
+      }
+      canvas {
+        display: block;
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 1;
+      }
+      #video-container {
+        position: absolute;
+        bottom: 20px;
+        right: 20px;
+        width: 160px;
+        height: 120px;
+        z-index: 2;
+        border: 2px solid #4169e1;
+        border-radius: 10px;
+        overflow: hidden;
+        opacity: 0.8;
+        transform: scaleX(-1); /* Mirror the webcam preview */
+      }
+      video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      #loading {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        color: #4169e1;
+        font-size: 24px;
+        z-index: 10;
+        pointer-events: none;
+      }
+      #status {
+        position: absolute;
+        top: 20px;
+        left: 20px;
+        color: white;
+        z-index: 3;
+        font-size: 16px;
+        background: rgba(0, 0, 0, 0.5);
+        padding: 10px;
+        border-radius: 5px;
+      }
+    </style>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/FontLoader.js"></script>
+    <script src="https://unpkg.com/three@0.128.0/examples/js/geometries/TextGeometry.js"></script>
+
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"
+      crossorigin="anonymous"
+    ></script>
+  </head>
+  <body>
+    <div id="loading">Loading 3D Assets...</div>
+    <div id="status">
+      Status: Waiting for Camera...<br />
+      <small
+        >✋ Open Hand: Explode | ✊ Fist: Assemble | 🔄 Circle: Spin Gold</small
+      >
+    </div>
+
+    <div id="video-container">
+      <video class="input_video"></video>
+    </div>
+
+    <script>
+      // ==========================================
+      // 1. SCENE SETUP
+      // ==========================================
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x050505, 0.002);
+
+      const camera = new THREE.PerspectiveCamera(
+        75,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1000
+      );
+      camera.position.z = 100;
+
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(window.devicePixelRatio);
+      document.body.appendChild(renderer.domElement);
+
+      // Lighting
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+      scene.add(ambientLight);
+
+      const pointLight = new THREE.PointLight(0xffffff, 1);
+      pointLight.position.set(50, 50, 50);
+      scene.add(pointLight);
+
+      const blueLight = new THREE.PointLight(0x4169e1, 2, 200);
+      blueLight.position.set(0, 0, 50);
+      scene.add(blueLight);
+
+      // ==========================================
+      // 2. CREATE "KHADIJA" TEXT
+      // ==========================================
+      const letterMeshes = [];
+      const letterTargets = []; // Where they should be
+      const explosionVectors = []; // Where they fly to
+      let textGroup = new THREE.Group();
+      scene.add(textGroup);
+
+      const loader = new THREE.FontLoader();
+
+      // Load a standard font
+      loader.load(
+        "https://unpkg.com/three@0.128.0/examples/fonts/helvetiker_bold.typeface.json",
+        function (font) {
+          const textString = "KHADIJA";
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x4169e1, // Royal Blue
+            specular: 0x111111,
+            shininess: 100,
+          });
+
+          let xOffset = 0;
+
+          // We create each letter individually to control them separately
+          for (let i = 0; i < textString.length; i++) {
+            const letter = textString[i];
+            const geometry = new THREE.TextGeometry(letter, {
+              font: font,
+              size: 20,
+              height: 4,
+              curveSegments: 12,
+              bevelEnabled: true,
+              bevelThickness: 1,
+              bevelSize: 0.5,
+              bevelOffset: 0,
+              bevelSegments: 5,
+            });
+
+            geometry.computeBoundingBox();
+            const width =
+              geometry.boundingBox.max.x - geometry.boundingBox.min.x;
+
+            // Center geometry locally
+            geometry.translate(-width / 2, 0, 0);
+
+            const mesh = new THREE.Mesh(geometry, material);
+
+            // Initial positioning logic (centering the whole word roughly)
+            // We'll calculate the total width later, but for now let's space them
+            const spacing = 4;
+            mesh.position.set(xOffset, 0, 0);
+
+            letterMeshes.push(mesh);
+
+            // Store original target
+            letterTargets.push(new THREE.Vector3(xOffset, 0, 0));
+
+            // Create a random explosion vector
+            explosionVectors.push(
+              new THREE.Vector3(
+                (Math.random() - 0.5) * 200,
+                (Math.random() - 0.5) * 200,
+                (Math.random() - 0.5) * 100
+              )
+            );
+
+            textGroup.add(mesh);
+            xOffset += width + spacing;
+          }
+
+          // Center the whole group
+          const totalWidth = xOffset;
+          textGroup.position.x = -totalWidth / 2 + 10; // Slight adjust
+
+          document.getElementById("loading").style.display = "none";
+        }
+      );
+
+      // ==========================================
+      // 3. CREATE GOLD PARTICLES
+      // ==========================================
+      const particlesGeometry = new THREE.BufferGeometry();
+      const particlesCount = 1500;
+      const posArray = new Float32Array(particlesCount * 3);
+
+      for (let i = 0; i < particlesCount * 3; i++) {
+        // Sphere distribution
+        posArray[i] = (Math.random() - 0.5) * 250;
+      }
+
+      particlesGeometry.setAttribute(
+        "position",
+        new THREE.BufferAttribute(posArray, 3)
+      );
+
+      const particlesMaterial = new THREE.PointsMaterial({
+        size: 1.5,
+        color: 0xffd700, // Yellow Gold
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+      });
+
+      const particlesMesh = new THREE.Points(
+        particlesGeometry,
+        particlesMaterial
+      );
+      scene.add(particlesMesh);
+
+      // ==========================================
+      // 4. ANIMATION STATE VARIABLES
+      // ==========================================
+      let isExploded = false;
+      let isSpinning = false;
+      let particleSpeed = 0.002;
+      let targetParticleSpeed = 0.002;
+
+      // Gesture history for circle detection
+      const handHistory = [];
+
+      // ==========================================
+      // 5. MEDIAPIPE LOGIC
+      // ==========================================
+      const videoElement = document.getElementsByClassName("input_video")[0];
+      const statusElement = document.getElementById("status");
+
+      function onResults(results) {
+        if (
+          !results.multiHandLandmarks ||
+          results.multiHandLandmarks.length === 0
+        ) {
+          statusElement.innerHTML = "Status: No Hand Detected";
+          return;
+        }
+
+        // We only take the first hand
+        const landmarks = results.multiHandLandmarks[0];
+        detectGestures(landmarks);
+      }
+
+      function detectGestures(landmarks) {
+        // --- 1. Detect Open Hand vs Fist ---
+        // Logic: Check if fingertips are above (y-axis inverted) the finger pip joints
+        // Actually, easier: Distance from wrist (landmark 0) to fingertips vs pip joints.
+
+        const wrist = landmarks[0];
+        const tips = [8, 12, 16, 20]; // Index, Middle, Ring, Pinky
+        const pips = [6, 10, 14, 18]; // Base joints
+
+        let extendedFingers = 0;
+
+        // Simple geometry check: distance from wrist
+        const getDist = (idx) => {
+          const dx = landmarks[idx].x - wrist.x;
+          const dy = landmarks[idx].y - wrist.y;
+          return Math.sqrt(dx * dx + dy * dy);
+        };
+
+        tips.forEach((tipIdx, i) => {
+          if (getDist(tipIdx) > getDist(pips[i]) + 0.05) {
+            // 0.05 threshold
+            extendedFingers++;
+          }
+        });
+
+        // Add Thumb logic (x-axis comparison usually)
+        // Simplified: If 4 main fingers are extended, it's open. If < 1, it's fist.
+
+        if (extendedFingers >= 4) {
+          isExploded = true; // SCATTER
+          statusElement.innerHTML = "Status: ✋ Open Hand (Scatter!)";
+        } else if (extendedFingers <= 1) {
+          isExploded = false; // ASSEMBLE
+          statusElement.innerHTML = "Status: ✊ Fist (Assemble)";
+        }
+
+        // --- 2. Detect Circular Motion ---
+        // We track the wrist position over time
+
+        const currentPos = { x: wrist.x, y: wrist.y };
+        handHistory.push(currentPos);
+        if (handHistory.length > 15) handHistory.shift(); // Keep last 15 frames
+
+        if (handHistory.length > 10) {
+          // Check bounding box of movement
+          let minX = 1,
+            maxX = 0,
+            minY = 1,
+            maxY = 0;
+          handHistory.forEach((p) => {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+          });
+
+          const width = maxX - minX;
+          const height = maxY - minY;
+          const movementArea = width * height;
+
+          // Rudimentary circle check: significant movement in both axes
+          // Ideally we calculate angular velocity, but simple movement magnitude triggers "Activity"
+          if (width > 0.15 && height > 0.15) {
+            isSpinning = true;
+            statusElement.innerHTML = "Status: 🔄 Circular Motion (Spin!)";
+          } else {
+            isSpinning = false;
+          }
+        }
+      }
+
+      const hands = new Hands({
+        locateFile: (file) => {
+          return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        },
+      });
+
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      });
+
+      hands.onResults(onResults);
+
+      const cameraUtils = new Camera(videoElement, {
+        onFrame: async () => {
+          await hands.send({ image: videoElement });
+        },
+        width: 320,
+        height: 240,
+      });
+      cameraUtils.start();
+
+      // ==========================================
+      // 6. ANIMATION LOOP
+      // ==========================================
+      const clock = new THREE.Clock();
+
+      function animate() {
+        requestAnimationFrame(animate);
+
+        const delta = clock.getDelta();
+        const time = clock.getElapsedTime();
+
+        // --- Text Animation Logic ---
+        if (letterMeshes.length > 0) {
+          for (let i = 0; i < letterMeshes.length; i++) {
+            const mesh = letterMeshes[i];
+            const target = letterTargets[i];
+            const vector = explosionVectors[i];
+
+            if (isExploded) {
+              // Move towards explosion vector
+              // We use lerp to make it drift out
+              mesh.position.lerp(vector, 0.05);
+              mesh.rotation.x += 0.02;
+              mesh.rotation.z += 0.02;
+            } else {
+              // Move back to original target (Assemble)
+              mesh.position.lerp(target, 0.1); // 0.1 is speed
+              mesh.rotation.set(0, 0, 0); // Reset rotation
+            }
+          }
+        }
+
+        // --- Particle Animation Logic ---
+        if (isSpinning) {
+          targetParticleSpeed = 0.15; // Fast spin
+        } else {
+          targetParticleSpeed = 0.005; // Slow idle
+        }
+
+        // Smoothly interpolate current speed to target speed
+        particleSpeed += (targetParticleSpeed - particleSpeed) * 0.05;
+
+        particlesMesh.rotation.y += particleSpeed;
+        particlesMesh.rotation.x += particleSpeed * 0.2;
+
+        // Add a gentle "breathing" wave to particles
+        const positions = particlesMesh.geometry.attributes.position.array;
+        // Optional: Update vertex positions for dynamic feel (CPU intensive, keep simple for now)
+
+        renderer.render(scene, camera);
+      }
+
+      animate();
+
+      // Resize Handler
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    </script>
+  </body>
+</html>
